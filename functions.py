@@ -200,9 +200,9 @@ def compute_exact_dgammadt(
     dKdt = np.zeros((N,N), dtype=np.complex128)
     ddsdt = np.zeros(N)
     for i in prange(1, N-1):
-        ddsdt[i] = complex_dot(tangent_vector[i],  (dzdt[i+1] - dzdt[i-1]))
-    ddsdt[N-1] = complex_dot(tangent_vector[N-1], (dzdt[0] - dzdt[N-2]))
-    ddsdt[0] = complex_dot(tangent_vector[0], (dzdt[1] - dzdt[N-1]))
+        ddsdt[i] = 0.5*complex_dot(tangent_vector[i],  (dzdt[i+1] - dzdt[i-1]))
+    ddsdt[N-1] = 0.5*complex_dot(tangent_vector[N-1], (dzdt[0] - dzdt[N-2]))
+    ddsdt[0] = 0.5*complex_dot(tangent_vector[0], (dzdt[1] - dzdt[N-1]))
     dUdt_sum = np.zeros(N, dtype=np.complex128)
     for i in prange(N):
         for j in range(N):
@@ -221,7 +221,7 @@ def compute_exact_dgammadt(
                 -wavenumber * np.cosh(wavenumber * y) * ydot
                 + 1j * wavenumber * np.cos(wavenumber * x) * xdot
             )
-            dKdt[i,j] = (Numdot * Den - Dendot * Num)/(2*Den**2)
+            dKdt[i,j] = (Numdot * Den - Dendot * Num)/(4*np.pi*Den**2/wavenumber)
             dUdt_sum[i] = dUdt_sum[i] + (
                 dKdt[i,j] * sheet_strength[j] * ds[j]
                 + K[i,j] * sheet_strength[j] * ddsdt[j]
@@ -249,6 +249,9 @@ def point_insertion(
     sheet_strength,
     dzdt_prev1, 
     dzdt_prev2,
+    sheet_str_accel,
+    sheet_str_advect,
+    sheet_str_stretch,
     wavelength,
     tol
     ):
@@ -265,7 +268,7 @@ def point_insertion(
     number_inserted = len(insert_after)
 
     if(number_inserted == 0):
-        return(0,z,alpha,sheet_strength,dzdt_prev1,dzdt_prev2)
+        return(0,z,alpha,sheet_strength,dzdt_prev1,dzdt_prev2,sheet_str_accel,sheet_str_advect,sheet_str_stretch)
 
     N_new = N + number_inserted
     z_new = np.empty(N_new, dtype=np.complex128)
@@ -273,6 +276,9 @@ def point_insertion(
     gamma_new = np.empty(N_new, dtype=np.float64)
     u1_new = np.empty(N_new, dtype=np.complex128)
     u2_new = np.empty(N_new, dtype=np.complex128)
+    str_accel_new = np.empty(N_new, dtype=np.float64)
+    str_advect_new = np.empty(N_new, dtype=np.float64)
+    str_stretch_new = np.empty(N_new, dtype=np.float64)
 
     out = 0 # destination in expanded array
     k = 0 # identifies next requested insertion
@@ -282,6 +288,9 @@ def point_insertion(
         gamma_new[out] = sheet_strength[i]
         u1_new[out] = dzdt_prev1[i]
         u2_new[out] = dzdt_prev2[i]
+        str_accel_new[out] = sheet_str_accel[i]
+        str_advect_new[out] = sheet_str_advect[i]
+        str_stretch_new[out] = sheet_str_stretch[i]
         out = out + 1
         if(k < number_inserted and insert_after[k] == i):
             i0 = (i-1)%N
@@ -347,16 +356,37 @@ def point_insertion(
                 + w2 * dzdt_prev2[i2]
                 + w3 * dzdt_prev2[i3]
             )
+            accel_insert = (
+                w0 * str_accel_new[i0]
+                + w1 * str_accel_new[i1]
+                + w2 * str_accel_new[i2]
+                + w3 * str_accel_new[i3]
+            )
+            advect_insert = (
+                w0 * str_advect_new[i0]
+                + w1 * str_advect_new[i1]
+                + w2 * str_advect_new[i2]
+                + w3 * str_advect_new[i3]
+            )
+            stretch_insert = (
+                w0 * str_stretch_new[i0]
+                + w1 * str_stretch_new[i1]
+                + w2 * str_stretch_new[i2]
+                + w3 * str_stretch_new[i3]
+            )
 
             z_new[out] = z_insert
             alpha_new[out] = alpha_insert
             gamma_new[out] = gamma_insert
             u1_new[out] = u1_insert
             u2_new[out] = u2_insert
+            str_accel_new[out] = accel_insert
+            str_advect_new[out] = advect_insert
+            str_stretch_new[out] = stretch_insert
             
             out = out + 1
             k = k + 1
-    return(N_new-N,z_new, alpha_new, gamma_new, u1_new, u2_new)
+    return(N_new-N,z_new, alpha_new, gamma_new, u1_new, u2_new, str_accel_new, str_advect_new, str_stretch_new)
 
 @njit(parallel=True)
 def compute_ds(

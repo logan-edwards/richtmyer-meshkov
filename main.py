@@ -12,6 +12,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 import copy
 
+import csv
+
 def run_dynamic_simulation(
     x,
     y,
@@ -47,6 +49,9 @@ def run_dynamic_simulation(
         np.full(N, np.nan),
         sheet_strength_init
     )
+    vs.sheet_str_accel = np.zeros(np.size(vs.z))
+    vs.sheet_str_advect = np.zeros(np.size(vs.z))
+    vs.sheet_str_stretch = np.zeros(np.size(vs.z))
 
     wavelength = 2*np.pi/wavenumber
 
@@ -60,6 +65,7 @@ def run_dynamic_simulation(
         if(save_rate > 0):
             if(sim_step % save_rate == 0 and sim_step != 0):
                 print(f"\n")
+                print(f"A = {atwood_number}")
                 print(f"Saved at SIM STEP {sim_step} @ t={time}")
                 vs.circulation = np.sum(dGamma)
                 print(f"Total Circulation = {vs.circulation}")
@@ -72,14 +78,17 @@ def run_dynamic_simulation(
 
         num_insert = 1
         while(num_insert > 0):
-            num_insert,vs.z,vs.alpha,vs.sheet_strength,velocity_prev1,velocity_prev2 = functions.point_insertion(
+            num_insert,vs.z,vs.alpha,vs.sheet_strength,velocity_prev1,velocity_prev2,vs.sheet_str_accel,vs.sheet_str_advect,vs.sheet_str_stretch = functions.point_insertion(
                 vs.z,
                 vs.alpha,
                 vs.sheet_strength,
                 velocity_prev1,
                 velocity_prev2,
+                vs.sheet_str_accel,
+                vs.sheet_str_advect,
+                vs.sheet_str_stretch,
                 wavelength,
-                0.1*delta
+                0.25*delta
             )
         N = np.size(vs.z)
 
@@ -115,7 +124,11 @@ def run_dynamic_simulation(
         if(CFL < 0.05 and atwood_number != 0):
             dt = 1.25 * dt
         elif(CFL > 0.3):
-            dt = 0.5 * dt # NOTE this should be refined to repeatedly half dt until CFL is met.
+            while(CFL > 0.3):
+                dt = 0.5 * dt # NOTE this should be refined to repeatedly half dt until CFL is met.
+                CFL = 0.5*dt*np.max(np.abs(atwood_number*vs.sheet_strength)/ds)
+        if(dt < 1e-10): # if timestep too small, abort sim here
+            return(sim_history, time_history)
         dt = np.minimum(dt, final_time-time)
 
         # Compute dU/dt
@@ -139,15 +152,19 @@ def run_dynamic_simulation(
         )
 
         # Compute the sheet strength derivative, d\gamma/dt
+
+        term2 = -dFds
+        term3 = -vs.sheet_strength * functions.complex_dot(dUds, vs.tangent_vector)
+        
         if(sim_step != 0):
-            dgammadt = (
-                -2 * atwood_number * (
+            term1 = -2 * atwood_number * (
                 functions.complex_dot(dUdt, vs.tangent_vector)
                 - functions.complex_dot(rt_accel, vs.tangent_vector)
-                ) 
-                - dFds 
-                - vs.sheet_strength * functions.complex_dot(dUds, vs.tangent_vector)
             )
+            dgammadt = term1 + term2 + term3
+            vs.sheet_str_accel = vs.sheet_str_accel + dt * term1
+            vs.sheet_str_advect = vs.sheet_str_advect + dt * term2
+            vs.sheet_str_stretch = vs.sheet_str_stretch + dt * term3
         else:
             # If first sim step, use an analytical expression
             dgammadt = functions.compute_exact_dgammadt(
@@ -163,7 +180,13 @@ def run_dynamic_simulation(
                 wavenumber,
                 delta
             )
+            term1 = dgammadt - term2 - term3
+            vs.sheet_str_accel = term1 * dt
+            vs.sheet_str_advect = term2 * dt
+            vs.sheet_str_stretch = term3 * dt        
+
         vs.sheet_strength = vs.sheet_strength + dt * dgammadt # NOTE this is a placeholder for potentially higher-order (2nd order) time integration, although the flux is still 1st order(?)
+        
         if(sim_step >= 1):
             vs.z = functions.integrate_ab2_adaptive(
                 vs.z,
@@ -190,173 +213,71 @@ def run_dynamic_simulation(
 
 
 def main():
+    N = 2000
+    atwood_numbers = [0.6]
+    shock_machs = [2.5]
+    shock_thetas = [
+        0,
+        2.5 * np.pi / 180,
+        5 * np.pi / 180,
+        7.5 * np.pi / 180,
+        10 * np.pi / 180
+    ]
 
-    '''
-    # KRASNY ICS exact for K-H
-    N = 1500
-    dGamma = np.ones(N)
-    dGamma = dGamma * (1/N)
-    x = np.zeros(N)
-    y = np.zeros(N)
-    for i in range(N):
-        x[i] = i * dGamma[i] + 0.01 * np.sin(2*np.pi*i*dGamma[i])
-        y[i] = -0.01 * np.sin(2*np.pi*i*dGamma[i])
-    z = x+1j*y
-    ds = functions.compute_ds(
-        z,
-        1
-    )
-    '''
-    
+    for M_s in shock_machs:
+        for A in atwood_numbers:
+            for theta_s in shock_thetas:
+                x = np.zeros(N)
+                y = np.zeros(N)
+                for i in range(N):
+                    x[i] = i/N
+                    y[i] = -0.025*np.cos(2*np.pi*x[i])
+                z, dGammads = ic.light_to_heavy_smallamp(
+                    M_s,
+                    A,
+                    theta_s,
+                    1.4,
+                    1,
+                    x+1j*y
+                )
+                gamma0 = np.max(np.abs(dGammads))
+                lambda0 = 1.0
+                T = 2 * lambda0 / gamma0
 
-    A = 0.6
-    M_s = 2.5
-    theta_s = 15 * np.pi / 180
 
-    N = 1500
-    x = np.zeros(N)
-    y = np.zeros(N)
-    for i in range(N):
-        x[i] = i/N
-        y[i] = -0.01*np.cos(2*np.pi*x[i])
-    z, dGammads = ic.light_to_heavy_smallamp(
-        M_s,
-        A,
-        theta_s,
-        1.4,
-        1,
-        x+1j*y
-    )
+                frames, times = run_dynamic_simulation(
+                    z.real,
+                    z.imag,
+                    dGammads,
+                    A,
+                    0j,
+                    T,
+                    0.005,
+                    2 * np.pi / lambda0,
+                    0.1,
+                    1,
+                )
 
-    T = 
+                print(f"Saving data for A={A}, Ms={M_s}, theta={np.rad2deg(theta_s)}")
+                filename = f"plot_data/data/moderate_amp_data_A{A}_M{M_s}_theta{np.rad2deg(theta_s):g}.csv"
 
-    sim_hist, time_hist = run_dynamic_simulation(
-        np.real(z),
-        np.imag(z),
-        dGammads,
-        A, # atwood number
-        0j,        # NOTE check sign convention on this
-        5, # final time
-        0.005, # timestep
-        2*np.pi,
-        0.1,
-        1
-    )
+                with open(filename, "w", newline="") as file:
+                    writer = csv.writer(file)
+                    writer.writerow([
+                        "time", "point_index", "number_points", "alpha", "x", "y",
+                        "sheet_strength", "accel_contribution",
+                        "advect_contribution", "stretch_contribution",
+                    ])
 
-    save_animation = True
-    save_plots = True
+                    for time, frame in zip(times, frames):
+                        for j in range(len(frame.z)):
+                            writer.writerow([
+                                time, j, len(frame.z), frame.alpha[j],
+                                frame.z[j].real, frame.z[j].imag, frame.sheet_strength[j],
+                                frame.sheet_str_accel[j], frame.sheet_str_advect[j],
+                                frame.sheet_str_stretch[j],
+                            ])
 
-    # This code block gets the net circulation and plots it over time
-    times = np.asarray(time_hist)
-    circulations = np.zeros_like(times)
-    num_pts = np.zeros_like(times)
-    for i in range(np.size(circulations)):
-        circulations[i] = sim_hist[i].circulation
-        num_pts[i] = np.size(sim_hist[i].z)
-    plt.plot(times, circulations)
-    plt.show()
-    plt.plot(times, num_pts)
-    plt.show()
-
-    if(save_animation == True):
-        frame_selection = 20
-
-        selected_history = sim_hist[::frame_selection]
-        selected_times = time_hist[::frame_selection]
-
-        z_frames = [vs.z.copy() for vs in selected_history]
-
-        strength_frames = [
-            vs.alpha + 1j * vs.sheet_strength
-            for vs in selected_history
-        ]
-
-        plot.animate_sheet(
-            z_frames,
-            selected_times,
-            'animation.mp4',
-            'equal'
-        )
-
-        plot.animate_sheet(
-            strength_frames,
-            selected_times,
-            'sheet_strength.mp4',
-            'auto'
-        )
-
-    if(save_plots == True):
-        n_frames = 5
-
-        saved_times = np.asarray(time_hist)
-
-        target_times = np.linspace(
-            saved_times[0],
-            saved_times[-1],
-            n_frames
-        )
-
-        indices = [
-            int(np.argmin(np.abs(saved_times - t))) for t in target_times
-        ]
-
-        selected_times = saved_times[indices]
-        selected_history = [sim_hist[i] for i in indices]
-
-        dash_indices = []
-
-        initial_frame = selected_history[0]
-
-        # Replace sheet_coordinate with your actual coordinate attribute.
-        initial_coordinate = initial_frame.alpha
-        initial_strength = initial_frame.sheet_strength
-
-        dash_indices = []
-
-        for frame in selected_history:
-            reference_strength = np.interp(
-                frame.alpha,
-                initial_coordinate,
-                initial_strength,
-            )
-
-            changed_sign = []
-
-            for j in range(len(frame.sheet_strength)):
-                if reference_strength[j] * frame.sheet_strength[j] < 0:
-                    changed_sign.append(j)
-
-            dash_indices.append(changed_sign)
-
-        z_frames = [vs.z.copy() for vs in selected_history]
-
-        strength_frames = [
-            vs.alpha + 1j * vs.sheet_strength for vs in selected_history
-        ]
-
-        fig1, ax1 = plot.plot_side_by_side(
-            z_frames,
-            selected_times,
-            dash_indices=dash_indices,
-            x_scale=1,
-            y_scale=1,
-            xlabel=r"$x/\lambda$",
-            ylabel=r"$y/\lambda$",
-            equal_aspect=True,
-            top_axis=True,
-            colors=['black','black','black','black','black']
-        )
-
-        fig2, ax2 = plot.plot_side_by_side(
-            strength_frames,
-            selected_times,
-            xlabel=r"$\alpha$",
-            ylabel=r"$\gamma$",
-            zero_line=True,
-            equal_aspect=False,
-            colors=['black','black','black','black','black']
-        )
-        plt.show()
 
     return(0)
 

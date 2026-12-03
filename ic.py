@@ -41,6 +41,22 @@ def light_to_heavy_smallamp(
 
     eta = (1 + atwood_number) / (1 - atwood_number) # density ratio rho-/rho+
 
+    # NOTE should add some shecks here, maybe move to large amp if relevant
+    if(max(np.abs(alpha)) <= 30 * np.pi / 180):
+        valid_weak_shock = (mach_number < 1.32)
+        valid_density_ratio = (eta >= 5.8 and eta <= 32.6)
+        if(not(valid_weak_shock or valid_density_ratio)):
+            print("! WARNING !")
+            print(f"Mach number = {mach_number}, eta = {eta}")
+            print(f"SZ approach is valid under two conditions:")
+            print(f"1 < M < 1.32:    \t{valid_weak_shock}")
+            print(f"5.8 < eta < 32.6:\t{valid_density_ratio}")
+            print(f"SZ approach may produce circulation errors above 10%")
+    else:
+        print(f"! WARNING: MAXIMUM LOCAL ANGLE EXCEEDS 30 DEGREES !")
+        print(f"Max angle = {max(np.abs(alpha))}")
+        print(f"SZ approach may produce circulation errors above 10%")
+
     # sheet strength
     # NOTE need to check if this is dimensioned
     ic_sheet_strength = (

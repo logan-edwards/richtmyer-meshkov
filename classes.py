@@ -7,6 +7,9 @@ class VortexSheet:
     circulation: float
     sheet_strength: list
     alpha: list
+    sheet_str_advect: list
+    sheet_str_accel: list
+    sheet_str_stretch: list
     def __init__(
         self,
         x_init,

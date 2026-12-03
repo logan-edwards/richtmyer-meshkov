@@ -1,6 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
+from matplotlib.animation import FuncAnimation
 
 def animate_sheet(
     z_data,
@@ -187,3 +188,212 @@ def plot_side_by_side(
         fig.savefig(save_path, bbox_inches="tight")
 
     return fig, axes
+
+
+
+def animate_strength_contributions(
+    frames,
+    times,
+    gamma0=1.0,
+    filename=None,
+    interval=100,
+):
+    fig, ax = plt.subplots()
+
+    curves = [
+        ("sheet_strength", "Total strength", "black", "-"),
+        ("sheet_str_accel", "Acceleration", "#0072B2", "-"),
+        ("sheet_str_advect", "Nonlinear Advection", "#E69F00", "--"),
+        ("sheet_str_stretch", "Stretching Contribution", "#009E73", "-."),
+    ]
+
+    lines = []
+
+    for attribute, label, color, style in curves:
+        line, = ax.plot(
+            [],
+            [],
+            label=label,
+            color=color,
+            linestyle=style,
+        )
+
+        lines.append(line)
+
+    # Fixed limits prevent the axes from jumping between frames.
+    xmin = min(np.min(frame.alpha) for frame in frames)
+    xmax = max(np.max(frame.alpha) for frame in frames)
+
+    ymin = 0.0
+    ymax = 0.0
+
+    for frame in frames:
+        for attribute, label, color, style in curves:
+            values = getattr(frame, attribute) / gamma0
+            ymin = min(ymin, np.min(values))
+            ymax = max(ymax, np.max(values))
+
+    padding = 0.05 * (ymax - ymin)
+
+    if padding == 0:
+        padding = 0.05
+
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(ymin - padding, ymax + padding)
+
+    ax.set_xlabel(r"$\alpha$")
+    ax.set_ylabel(r"$\gamma/\gamma_0$")
+    ax.axhline(0, color="gray", linestyle=":")
+    ax.legend()
+
+    time_label = ax.set_title("")
+
+    def update(f):
+        frame = frames[f]
+
+        for line, curve in zip(lines, curves):
+            attribute = curve[0]
+
+            line.set_data(
+                frame.alpha,
+                getattr(frame, attribute) / gamma0,
+            )
+
+        time_label.set_text(f"$t/T = {times[f]:g}$")
+
+        return lines + [time_label]
+
+    animation = FuncAnimation(
+        fig,
+        update,
+        frames=len(frames),
+        interval=interval,
+        blit=False,
+    )
+
+    if filename is not None:
+        animation.save(filename)
+
+    return fig, animation
+
+def animate_strength_contributions_bulk(
+    frames,
+    times,
+    gamma0=1.0,
+    filename=None,
+    interval=100,
+):
+    fig, ax = plt.subplots()
+
+    curves = [
+        ("total", "Total strength", "black", "-"),
+        ("baroclinic", "Baroclinic Terms", "#0072B2", "-"),
+        ("stretching", "Stretching Contribution", "#009E73", "-."),
+    ]
+
+    def get_strength(frame, name):
+        if name == "total":
+            return frame.sheet_strength
+
+        if name == "baroclinic":
+            return frame.sheet_str_accel + frame.sheet_str_advect
+
+        return frame.sheet_str_stretch
+
+    lines = []
+
+    for name, label, color, style in curves:
+        line, = ax.plot(
+            [],
+            [],
+            label=label,
+            color=color,
+            linestyle=style,
+        )
+
+        lines.append(line)
+
+    # Fixed limits prevent the axes from jumping between frames.
+    xmin = min(np.min(frame.alpha) for frame in frames)
+    xmax = max(np.max(frame.alpha) for frame in frames)
+
+    ymin = 0.0
+    ymax = 0.0
+
+    for frame in frames:
+        for name, label, color, style in curves:
+            values = get_strength(frame, name) / gamma0
+
+            ymin = min(ymin, np.min(values))
+            ymax = max(ymax, np.max(values))
+
+    padding = 0.05 * (ymax - ymin)
+
+    if padding == 0:
+        padding = 0.05
+
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(ymin - padding, ymax + padding)
+
+    ax.set_xlabel(r"$\alpha$")
+    ax.set_ylabel(r"$\gamma/\gamma_0$")
+    ax.axhline(0, color="gray", linestyle=":")
+    ax.legend()
+
+    time_label = ax.set_title("")
+
+    def update(f):
+        frame = frames[f]
+
+        for line, curve in zip(lines, curves):
+            name = curve[0]
+            strength = get_strength(frame, name)
+
+            line.set_data(
+                frame.alpha,
+                strength / gamma0,
+            )
+
+        time_label.set_text(f"$t/T = {times[f]:g}$")
+
+        return lines + [time_label]
+
+    animation = FuncAnimation(
+        fig,
+        update,
+        frames=len(frames),
+        interval=interval,
+        blit=False,
+    )
+
+    if filename is not None:
+        animation.save(filename)
+
+    return fig, animation
+
+
+
+def plot_curves(
+    x_curves,
+    y_curves,
+    labels,
+    xlabel="",
+    ylabel="",
+    title="",
+    ):
+    fig, ax = plt.subplots()
+
+    for i in range(len(y_curves)):
+        ax.plot(
+            x_curves[i],
+            y_curves[i],
+            label=labels[i],
+        )
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.legend()
+
+    return fig, ax
+
